@@ -126,6 +126,47 @@ public final class AuthSelfTest {
                 "保留名（Reserved）→ OK，reserved=true，不核对质押");
         QccAuth strict = new QccAuth(cfg.copy().setAllowReserved(false), now::get);
         ck(strict.recheck("chen.qcc", addr).status() == AuthInfo.Status.NOT_QUALIFIED, "allowReserved=false → 保留名 NOT_QUALIFIED");
+
+        System.out.println("── 注册员担保（qcc-name 3.x：用户 0 质押）──");
+        String reg = "QRegistrarNodeeeeeeeeeeeeeeeeeeeee", bond = "b1".repeat(32);
+        Map<String, Object> bk = new LinkedHashMap<>(Map.of("match", true, "status", "MATCH", "name", "chen.qcc", "address", addr,
+                "regSeq", 2, "credentialHash", "ee".repeat(32), "creds", Map.of(), "asOf", 9,
+                "backing", Map.of("state", "backed", "registrar", reg, "bondTx", bond, "creds", Map.of("qccio", bond))));
+        nsAnswer[0] = () -> bk;
+        chainData[0] = "{\"exists\":true,\"assetId\":\"QCC\",\"amount\":30000000}";        // 注册员担保 0.03 QCC
+        AuthInfo bi = auth.recheck("chen.qcc", addr);
+        ck(bi.ok() && bi.amount() == 0 && bi.backing() != null && bi.backing().live() && reg.equals(bi.backing().registrar())
+                        && bi.backing().bondAmount() == 30_000_000L && bi.credentialHash() == null,
+                "担保名字 → OK，amount=0（用户无质押），backing=backed，核对注册员担保 0.03 QCC：" + bi.toJson());
+        ck(!new QccAuth(cfg.copy().setAllowBacked(false), now::get).recheck("chen.qcc", addr).ok(), "allowBacked=false → NOT_QUALIFIED");
+        ck(!new QccAuth(cfg.copy().setBackingMinAmount(50_000_000L), now::get).recheck("chen.qcc", addr).backing().live(),
+                "backingMinAmount 高于担保数量 → 视为担保不满足（宽限期处理）");
+        chainData[0] = "{\"exists\":false}";                                                       // 注册员被吊销，namespace 尚未写 bondgone
+        AuthInfo gap = auth.recheck("chen.qcc", addr);
+        ck(gap.ok() && !gap.backing().live() && gap.backing().graceUntil() == 0, "链上担保已撤销、namespace 未记录 → 宽限放行，backing=unbacked：" + gap.reason());
+        long grace = now.get() + 30L * 86_400_000L;
+        Map<String, Object> gone = new LinkedHashMap<>(bk);
+        gone.put("backing", Map.of("state", "unbacked", "registrar", reg, "bondTx", bond, "goneAt", now.get(), "graceUntil", grace,
+                "creds", Map.of("qccio", bond)));
+        nsAnswer[0] = () -> gone;
+        AuthInfo gi = auth.recheck("chen.qcc", addr);
+        ck(gi.ok() && !gi.backing().live() && gi.backing().graceUntil() == grace && gi.chainAsked() == 0,
+                "namespace 已记录担保失效 → 宽限期内 OK（不再查链），graceUntil 交给应用提示");
+        ck(!new QccAuth(cfg.copy().setAllowUnbacked(false), now::get).recheck("chen.qcc", addr).ok(), "allowUnbacked=false → 宽限期也拒绝");
+        long t0 = now.get();
+        now.set(grace + 1);
+        ck(auth.recheck("chen.qcc", addr).status() == AuthInfo.Status.NOT_QUALIFIED, "本地时钟已过宽限期（节点尚未改 REVOKED）→ NOT_QUALIFIED");
+        now.set(t0);
+        Map<String, Object> moved = new LinkedHashMap<>(bk);
+        moved.put("backing", Map.of("state", "backed", "registrar", "QOtherRegistrarrrrrrrrrrrrrrrrrrrr", "bondTx", "b2".repeat(32)));
+        boolean[] flip = {false};
+        nsAnswer[0] = () -> (flip[0] = !flip[0]) ? bk : moved;
+        ck(auth.recheck("chen.qcc", addr).status() == AuthInfo.Status.NAMESPACE_UNAVAILABLE, "两节点担保不一致（reback 同步中）→ 可重试");
+        Map<String, Object> badBk = new LinkedHashMap<>(bk);
+        badBk.put("backing", Map.of("state", "weird", "registrar", reg, "bondTx", bond));
+        nsAnswer[0] = () -> badBk;
+        ck(auth.recheck("chen.qcc", addr).retryable(), "backing 格式不对 → 不采信（可重试），不当作个人质押名字");
+
         chainData[0] = "{\"exists\":true,\"assetId\":\"QCC\",\"amount\":1000000000}";
         nsAnswer[0] = () -> nsMatch;
         QccAuth light = new QccAuth(new QccAuthConfig().setApp("chat.app").setPledgeCheck(false)

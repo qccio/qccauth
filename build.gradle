@@ -10,15 +10,15 @@ repositories {
 }
 
 dependencies {
-    // 可选：JDK 23 没有原生 ML-DSA，由 bcprov 提供（与 QCC 同版本）。JDK 24+ 可删掉这一行，自动走 JDK 原生。
     implementation 'org.bouncycastle:bcprov-jdk18on:1.81'
 }
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(23)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
+
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
@@ -43,6 +43,7 @@ runTask('demo', 'qcc.auth.demo.AuthDemoServer')                  // 演示应用
 //   作为演示：java -jar qccauth.jar [config=qccauth.json]
 jar {
     archiveFileName = 'qccauth.jar'
+
     manifest {
         attributes(
                 'Main-Class': 'qcc.auth.demo.AuthDemoServer',

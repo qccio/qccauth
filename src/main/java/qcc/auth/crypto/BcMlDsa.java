@@ -29,6 +29,22 @@ final class BcMlDsa implements MlDsa87.Backend {
     }
 
     @Override
+    public boolean verifyBytes(byte[] rawPubkey, byte[] message, byte[] signature) {
+        try {
+            MLDSASigner s = new MLDSASigner();
+            s.init(false, new MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_87, rawPubkey));
+            s.update(message, 0, message.length);
+            return s.verifySignature(signature);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** BC 的私钥编码就是 FIPS 204 标准编码。 */
+    @Override
+    public byte[] signRaw(byte[] rawPrivateKey, byte[] message) { return sign(rawPrivateKey, message); }
+
+    @Override
     public MlDsa87.Keys generate() {
         MLDSAKeyPairGenerator g = new MLDSAKeyPairGenerator();
         g.init(new MLDSAKeyGenerationParameters(rnd, MLDSAParameters.ml_dsa_87));

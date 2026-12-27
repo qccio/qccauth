@@ -49,6 +49,9 @@ public final class QccAuthConfig {
 
     // ── 鉴权资产 ──
     private boolean allowReserved = true;         // 保留名（namespace Reserved 表指定，无质押）是否放行
+    private boolean allowBacked = true;           // 担保注册的名字（qcc-name 3.x：用户 0 质押，注册员 nodeId 担保）是否放行
+    private boolean allowUnbacked = true;         // 担保已失效、仍在宽限期内的名字是否放行（info.backing().live()=false，应用可提示用户）
+    private long backingMinAmount = 1;            // 核对注册员担保质押的最低数量（最小单位），默认只要求存在；可设为 namespace 的 unitAmount
     private boolean pledgeCheck = true;           // 是否向公链核对质押（关闭则只做签名 + 名称核对，amount = 0）
     private String pledgeTag = "qccio";           // 质押所在 tag（namespace 注册质押）
     private String assetId = "QCC";               // 鉴权资产
@@ -74,6 +77,9 @@ public final class QccAuthConfig {
     public boolean nameCheck()        { return nameCheck; }
     public boolean pledgeCheck()      { return pledgeCheck; }
     public boolean allowReserved()    { return allowReserved; }
+    public boolean allowBacked()      { return allowBacked; }
+    public boolean allowUnbacked()    { return allowUnbacked; }
+    public long backingMinAmount()    { return backingMinAmount; }
     public String pledgeTag()         { return pledgeTag; }
     public String assetId()           { return assetId; }
     public int assetDecimals()        { return assetDecimals; }
@@ -94,6 +100,9 @@ public final class QccAuthConfig {
     public QccAuthConfig setNameCheck(boolean v)     { nameCheck = v; return this; }
     public QccAuthConfig setPledgeCheck(boolean v)   { pledgeCheck = v; return this; }
     public QccAuthConfig setAllowReserved(boolean v) { allowReserved = v; return this; }
+    public QccAuthConfig setAllowBacked(boolean v)   { allowBacked = v; return this; }
+    public QccAuthConfig setAllowUnbacked(boolean v) { allowUnbacked = v; return this; }
+    public QccAuthConfig setBackingMinAmount(long v) { backingMinAmount = v; return this; }
     public QccAuthConfig setPledgeTag(String v)      { pledgeTag = v; return this; }
     public QccAuthConfig setAssetId(String v)        { assetId = v; return this; }
     public QccAuthConfig setAssetDecimals(int v)     { assetDecimals = v; return this; }
@@ -108,7 +117,7 @@ public final class QccAuthConfig {
     // ── JSON ──
 
     private static final Set<String> KEYS = Set.of("app", "appName", "callback", "ttlSeconds", "chain",
-            "nameCheck", "pledgeCheck", "allowReserved", "pledgeTag", "assetId", "assetDecimals", "minAmount", "tags",
+            "nameCheck", "pledgeCheck", "allowReserved", "allowBacked", "allowUnbacked", "backingMinAmount", "pledgeTag", "assetId", "assetDecimals", "minAmount", "tags",
             "namespaceNodes", "namespaceQuorum", "discover", "chainNodes", "chainQuorum", "_comment");
 
     /** 用 JSON 设置参数：只覆盖出现的字段，未知字段报错（防止拼错字段名后静默用了默认值）。 */
@@ -129,6 +138,9 @@ public final class QccAuthConfig {
         if (j.containsKey("nameCheck"))       setNameCheck(StrictJson.bool(j, "nameCheck"));
         if (j.containsKey("pledgeCheck"))     setPledgeCheck(StrictJson.bool(j, "pledgeCheck"));
         if (j.containsKey("allowReserved"))   setAllowReserved(StrictJson.bool(j, "allowReserved"));
+        if (j.containsKey("allowBacked"))     setAllowBacked(StrictJson.bool(j, "allowBacked"));
+        if (j.containsKey("allowUnbacked"))   setAllowUnbacked(StrictJson.bool(j, "allowUnbacked"));
+        if (j.containsKey("backingMinAmount")) setBackingMinAmount(StrictJson.num(j, "backingMinAmount"));
         if (j.containsKey("pledgeTag"))       setPledgeTag(StrictJson.str(j, "pledgeTag"));
         if (j.containsKey("assetId"))         setAssetId(StrictJson.str(j, "assetId"));
         if (j.containsKey("assetDecimals"))   setAssetDecimals((int) StrictJson.num(j, "assetDecimals"));
@@ -157,6 +169,9 @@ public final class QccAuthConfig {
         m.put("nameCheck", nameCheck);
         m.put("pledgeCheck", pledgeCheck);
         m.put("allowReserved", allowReserved);
+        m.put("allowBacked", allowBacked);
+        m.put("allowUnbacked", allowUnbacked);
+        m.put("backingMinAmount", backingMinAmount);
         m.put("pledgeTag", pledgeTag);
         m.put("assetId", assetId);
         m.put("assetDecimals", assetDecimals);
@@ -204,6 +219,7 @@ public final class QccAuthConfig {
             if (chainQuorum < 1) throw new IllegalArgumentException("chainQuorum ≥ 1");
             if (assetId == null || assetId.isEmpty()) throw new IllegalArgumentException("assetId 不能为空");
             if (minAmount < 0) throw new IllegalArgumentException("minAmount ≥ 0");
+            if (backingMinAmount < 1) throw new IllegalArgumentException("backingMinAmount ≥ 1（担保质押必须存在）");
             if (assetDecimals < 0 || assetDecimals > 18) throw new IllegalArgumentException("assetDecimals 0–18");
         }
         for (String t : tags) if (!t.matches("[a-z0-9]{2,16}")) throw new IllegalArgumentException("tags 格式不对：" + t);

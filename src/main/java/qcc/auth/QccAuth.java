@@ -35,6 +35,8 @@ import java.util.function.LongSupplier;
  *   L1    AuthRequest.verify：公钥（自带或向 namespace 拉取）推导出 address + ML-DSA-87 验签
  *   L2    namespace 多节点：名字属于该地址，取得链上凭证 credentialHash
  *   L3    QCC 公链多节点：address + pledgeTag + credentialHash 三要素，资产与最低数量，取得质押数量
+ *         担保注册（qcc-name 3.x）：用户没有质押，改核对注册员担保 registrar + pledgeTag + bondTx（allowBacked）；
+ *         担保失效但在宽限期内仍放行（allowUnbacked），info.backing().live()=false 供应用提示
  */
 public final class QccAuth {
 
@@ -233,6 +235,8 @@ public final class QccAuth {
                     null, null, null, 0, c.assetDecimals(), v.matched(), v.asked(), 0, 0, pkFromClient, now, true);
         }
 
+        if (v.backing() != null) return backed(c, action, name, address, pkFromClient, v, now);
+
         String hash = v.creds().get(c.pledgeTag());
         if (!c.pledgeCheck())
             return new AuthInfo(AuthInfo.Status.OK, name + " 鉴权通过（" + v.reason() + "；未核对质押）", action, name, address,
@@ -249,6 +253,53 @@ public final class QccAuth {
         String reason = st == AuthInfo.Status.OK ? name + " 鉴权通过（" + v.reason() + "；" + cv.reason() + "）" : cv.reason();
         return new AuthInfo(st, reason, action, name, address, c.pledgeTag(), hash, c.assetId(), cv.amount(), c.assetDecimals(),
                 v.matched(), v.asked(), cv.confirmed(), cv.asked(), pkFromClient, now, false);
+    }
+
+    /**
+     * 担保注册的名字：amount = 0（用户本人无质押）。
+     *   担保有效 → 链上核对注册员担保质押（pledgeCheck=true 时）：
+     *       存在 → OK；不存在 → 注册员已被吊销而 namespace 尚未写 bondgone（最多几分钟），按宽限期处理
+     *   担保失效（宽限期内）→ allowUnbacked 决定是否放行；期满 namespace 已返回 REVOKED，到不了这里（本地时钟再兜底一次）
+     */
+    private AuthInfo backed(QccAuthConfig c, String action, String name, String address, boolean pkFromClient,
+                            NamespaceClient.Verdict v, long now) {
+        NamespaceClient.Backing b = v.backing();
+        if (!c.allowBacked())
+            return new AuthInfo(AuthInfo.Status.NOT_QUALIFIED, name + " 是注册员担保的名字（用户无质押），本应用不接受（allowBacked=false）",
+                    action, name, address, null, null, null, 0, 0, v.matched(), v.asked(), 0, 0, pkFromClient, now, false,
+                    new AuthInfo.Backing(b.registrar(), b.bondTx(), b.live(), b.graceUntil(), 0));
+        if (!b.live()) return unbacked(c, action, name, address, pkFromClient, v, now, b.graceUntil(), 0, 0, 0,
+                "担保已失效（注册员 " + b.registrar() + " 被吊销），宽限期至 " + b.graceUntil());
+        if (!c.pledgeCheck())
+            return new AuthInfo(AuthInfo.Status.OK, name + " 鉴权通过（" + v.reason() + "；未核对担保质押）", action, name, address,
+                    null, null, null, 0, c.assetDecimals(), v.matched(), v.asked(), 0, 0, pkFromClient, now, false,
+                    new AuthInfo.Backing(b.registrar(), b.bondTx(), true, 0, 0));
+
+        ChainClient.Verdict cv;
+        try { cv = chain.pledge(b.registrar(), c.pledgeTag(), b.bondTx(), c.assetId(), c.backingMinAmount()); }
+        catch (RuntimeException ex) { cv = new ChainClient.Verdict(false, false, "链查询异常：" + ex.getMessage(), 0, 0, 0); }
+        if (!cv.reachable())
+            return new AuthInfo(AuthInfo.Status.CHAIN_UNAVAILABLE, cv.reason(), action, name, address, null, null, null, 0, c.assetDecimals(),
+                    v.matched(), v.asked(), cv.confirmed(), cv.asked(), pkFromClient, now, false,
+                    new AuthInfo.Backing(b.registrar(), b.bondTx(), true, 0, 0));
+        if (!cv.qualified())
+            return unbacked(c, action, name, address, pkFromClient, v, now, 0, 0, cv.confirmed(), cv.asked(),
+                    "注册员担保质押链上已不满足（" + cv.reason() + "），namespace 尚未记录失效");
+        return new AuthInfo(AuthInfo.Status.OK, name + " 鉴权通过（" + v.reason() + "；注册员担保 " + cv.reason() + "）", action, name, address,
+                null, null, null, 0, c.assetDecimals(), v.matched(), v.asked(), cv.confirmed(), cv.asked(), pkFromClient, now, false,
+                new AuthInfo.Backing(b.registrar(), b.bondTx(), true, 0, cv.amount()));
+    }
+
+    private AuthInfo unbacked(QccAuthConfig c, String action, String name, String address, boolean pkFromClient,
+                              NamespaceClient.Verdict v, long now, long graceUntil, long bondAmount, int cc, int ca, String why) {
+        NamespaceClient.Backing b = v.backing();
+        AuthInfo.Backing ib = new AuthInfo.Backing(b.registrar(), b.bondTx(), false, graceUntil, bondAmount);
+        boolean expired = graceUntil > 0 && now > graceUntil;
+        AuthInfo.Status st = !c.allowUnbacked() || expired ? AuthInfo.Status.NOT_QUALIFIED : AuthInfo.Status.OK;
+        String reason = st == AuthInfo.Status.OK ? name + " 鉴权通过（宽限期内）：" + why
+                : name + " " + why + (expired ? "，宽限期已过" : "；本应用不接受无担保名字（allowUnbacked=false）");
+        return new AuthInfo(st, reason, action, name, address, null, null, null, 0, c.assetDecimals(),
+                v.matched(), v.asked(), cc, ca, pkFromClient, now, false, ib);
     }
 
     // ── 4. 浏览器轮询 ─────────────────────────────────────────────────

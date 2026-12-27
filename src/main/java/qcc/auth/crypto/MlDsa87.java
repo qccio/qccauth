@@ -22,6 +22,10 @@ public final class MlDsa87 {
         boolean verify(byte[] rawPubkey, byte[] message, byte[] signature);
         Keys    generate();
         byte[]  sign(byte[] privateKey, byte[] message);
+        /** 按字节验签（不经 String 转换），用于二进制消息（如 QCC-SSL 的 sigInput）。 */
+        boolean verifyBytes(byte[] rawPubkey, byte[] message, byte[] signature);
+        /** 用 FIPS 204 标准编码的私钥（4896 字节，钱包 privateKeyHex 的格式）签名。 */
+        byte[]  signRaw(byte[] rawPrivateKey, byte[] message);
     }
 
     private static final Backend B = choose();
@@ -49,6 +53,25 @@ public final class MlDsa87 {
         if (B == null || rawPubkey == null || rawPubkey.length != PUBKEY_LEN
                 || signature == null || signature.length != SIG_LEN || message == null) return false;
         return B.verify(rawPubkey, message, signature);
+    }
+
+    /**
+     * 按字节验签：消息是任意二进制（不是 UTF-8 文本）时用这个。
+     * {@link #verify} 在 BC 后端走 DilithiumVerifier（先转 String），只适合文本消息。
+     */
+    public static boolean verifyBytes(byte[] rawPubkey, byte[] message, byte[] signature) {
+        if (B == null || rawPubkey == null || rawPubkey.length != PUBKEY_LEN
+                || signature == null || signature.length != SIG_LEN || message == null) return false;
+        return B.verifyBytes(rawPubkey, message, signature);
+    }
+
+    public static final int PRIVKEY_LEN = 4896;
+
+    /** 用钱包格式的私钥（FIPS 204 标准编码 4896 字节）签名，两种后端都支持。 */
+    public static byte[] signRaw(byte[] rawPriv, byte[] message) {
+        selfCheck();
+        if (rawPriv == null || rawPriv.length != PRIVKEY_LEN) throw new IllegalArgumentException("私钥必须是 " + PRIVKEY_LEN + " 字节");
+        return B.signRaw(rawPriv, message);
     }
 
     public static Keys   generate()                       { selfCheck(); return B.generate(); }

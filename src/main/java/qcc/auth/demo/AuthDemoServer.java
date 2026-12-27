@@ -44,6 +44,7 @@ public final class AuthDemoServer {
     }
 
     public static void main(String[] args) throws Exception {
+        qcc.auth.ssl.QsslServer.enableNoDelay();       // HttpServer 关闭 Nagle，每个请求省 100–200 ms
         Map<String, String> o = new HashMap<>();
         for (String a : args) { int i = a.indexOf('='); if (i > 0) o.put(a.substring(0, i), a.substring(i + 1)); }
         Path cfgFile = Path.of(o.getOrDefault("config", "qccauth.json"));
